@@ -25,12 +25,57 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  version-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.ver.outputs.full }}
+      publish: ${{ steps.ver.outputs.release }}
+      mode: ${{ steps.ver.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - id: ver
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          LOCAL_RELEASE: ${{ inputs.local_release }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          mode="$(sh "$SHIPYARD_SCRIPTS/release-mode.sh")"
+          full="$(sh "$SHIPYARD_SCRIPTS/release-version.sh" --product gh --mode "$mode")"
+          minted=no; git rev-parse -q --verify "refs/tags/$full" >/dev/null && minted=yes
+          rel=no
+          # spec: SKILL.md "Release workflow" -- only a push to main or an explicit dispatch publishes
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+            push:refs/heads/main)
+              if [ "$mode" = local ] || [ "$minted" = no ]; then rel=yes; fi ;;
+            workflow_dispatch:*)
+              if [ "$mode" = local ] || [ "$minted" = no ]; then
+                rel=yes
+              else
+                # spec: SKILL.md "A release is a declared state, not an event" -- a dispatch that is not a
+                #       repackage publishes only a declared state no release carries yet, as N+1
+                digest="$(sh "$SHIPYARD_SCRIPTS/release-state.sh")"
+                answer="$(sh "$SHIPYARD_SCRIPTS/release-needed.sh" --digest "$digest" --version "$full" --repo "$GITHUB_REPOSITORY")"
+                echo "release-needed: $answer"
+                if [ "$answer" = PUBLISH ]; then
+                  mode=local
+                  full="$(sh "$SHIPYARD_SCRIPTS/release-version.sh" --product gh --mode "$mode")"
+                  rel=yes
+                fi
+              fi ;;
+          esac
+          sh "$SHIPYARD_SCRIPTS/check-release-version.sh" --product gh --version "$full" --sha "$GITHUB_SHA" \
+            --mode "$mode" --publishing "$rel"
+          { echo "full=$full"; echo "release=$rel"; echo "mode=$mode"; } >> "$GITHUB_OUTPUT"
+          echo "version=$full publish=$rel mode=$mode"
+
   build:
+    needs: version-check
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    outputs:
-      ver: ${{ steps.ver.outputs.ver }}
-      publish: ${{ steps.ver.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -51,49 +96,19 @@ jobs:
       - name: Record the pre-build tree
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh" --record
 
-      - name: Version + publish decision
-        id: ver
-        env:
-          LOCAL_RELEASE: ${{ inputs.local_release }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          mode=auto
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$LOCAL_RELEASE" = true ]; then mode=local; fi
-          out="$(sh build/version.sh "$mode")"
-          full="$(printf '%s\n' "$out" | sed -n 's/^FULL=//p')"
-          rel="$(printf '%s\n' "$out" | sed -n 's/^RELEASE=//p')"
-          pub=no
-          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
-            pub="$rel"
-          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            if [ "$mode" = local ] || [ "$rel" = yes ]; then
-              pub=yes
-            else
-              digest="$(sh "$SHIPYARD_SCRIPTS/release-state.sh")"
-              answer="$(sh "$SHIPYARD_SCRIPTS/release-needed.sh" --digest "$digest" --version "$full")"
-              echo "release-needed: $answer"
-              if [ "$answer" = PUBLISH ]; then
-                pub=yes
-                out="$(sh build/version.sh local)"
-                full="$(printf '%s\n' "$out" | sed -n 's/^FULL=//p')"
-              fi
-            fi
-          fi
-          printf '%s\n' "$full" > VERSION
-          { echo "ver=$full"; echo "publish=$pub"; } >> "$GITHUB_OUTPUT"
-          echo "version=$full publish=$pub"
+      - name: Pin the version version-check resolved
+        run: printf '%s\n' "${{ needs.version-check.outputs.version }}" > VERSION
 
       - name: Cross-build gh for 10.9 with the Linux-hosted go127-cross
         run: |
-          shipyard-cmake --preset cross
-          shipyard-cmake --build --preset cross
+          shipyard-cmake --preset x86_64
+          shipyard-cmake --build --preset x86_64
 
       - name: The compat guard, with every Objective-C send measured
-        run: shipyard-ctest --preset cross
+        run: shipyard-ctest --preset x86_64
 
       - name: Locate the build
-        run: echo "BUILD=${TMPDIR:-/tmp}/mm-build/$(basename "$PWD")-cross" >> "$GITHUB_ENV"
+        run: echo "BUILD=${TMPDIR:-/tmp}/mm-build/$(basename "$PWD")-x86_64" >> "$GITHUB_ENV"
 
       - name: Run the repo's tests
         run: sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh"
@@ -112,12 +127,12 @@ jobs:
           path: ${{ runner.temp }}/gobin.tar
 
   package:
-    needs: [build]
+    needs: [version-check, build]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      VER: ${{ needs.build.outputs.ver }}
-      PUBLISH: ${{ needs.build.outputs.publish }}
+      VER: ${{ needs.version-check.outputs.version }}
+      PUBLISH: ${{ needs.version-check.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -131,7 +146,7 @@ jobs:
           echo "MAVERICKS_BUILD_ROOT=$RUNNER_TEMP/mm-build" >> "$GITHUB_ENV"
           echo "BUILD=$RUNNER_TEMP/gh" >> "$GITHUB_ENV"
 
-      - name: Pin the version the build job resolved
+      - name: Pin the version version-check resolved
         run: printf '%s\n' "$VER" > VERSION
 
       - name: Record the pre-build tree
@@ -221,7 +236,7 @@ jobs:
           path: ${{ env.BUILD }}/dist/*
 
   on-mavericks:
-    needs: [package]
+    needs: [version-check, package]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
@@ -249,8 +264,8 @@ jobs:
             [ "$status" -eq 0 ] || { echo "gh-installed-test.sh exited $status (77 is a skip, a failure here)"; exit 1; }
 
   scan:
-    needs: [build, package]
-    if: always() && (needs.build.outputs.publish == 'yes')
+    needs: [version-check, build, package]
+    if: always() && (needs.version-check.outputs.publish == 'yes')
     permissions:
       actions: read
       contents: read
@@ -261,29 +276,31 @@ jobs:
       SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
 
   publish:
-    needs: [build, package, scan, on-mavericks]
-    if: needs.build.outputs.publish == 'yes'
+    needs: [version-check, build, package, scan, on-mavericks]
+    if: needs.version-check.outputs.publish == 'yes'
     permissions:
       contents: write
     uses: Mavergreen/shipyard/.github/workflows/publish-release.yml@v1
     with:
-      version: ${{ needs.build.outputs.ver }}
+      version: ${{ needs.version-check.outputs.version }}
+      product: gh
+      release-mode: ${{ needs.version-check.outputs.mode }}
       artifact: gh
 
   retry:
-    needs: [build, publish]
+    needs: [version-check, publish]
     if: always() && needs.publish.result == 'failure'
     permissions:
       contents: read
       actions: write
     uses: Mavergreen/shipyard/.github/workflows/retry-release.yml@v1
     with:
-      version: ${{ needs.build.outputs.ver }}
+      version: ${{ needs.version-check.outputs.version }}
 
   required:
     name: required (release)
     if: always()
-    needs: [build, package, on-mavericks, scan, publish, retry]
+    needs: [version-check, build, package, on-mavericks, scan, publish, retry]
     runs-on: ubuntu-latest
     steps:
       - uses: Mavergreen/shipyard/.github/actions/required-gate@v1

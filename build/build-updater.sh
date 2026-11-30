@@ -12,7 +12,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/build/msc.sh"
 V="$REPO/VERSION"; [ -f "$V" ] || V="$REPO/UPSTREAM_VERSION"
 ver="$(sed 1q "$V")"
-arm=""; [ "$(sh "$SHIPYARD_SCRIPTS/mavericks_mode.sh")" = native ] || arm="--arch arm64"
+arm=""; [ "$(sh "$SHIPYARD_SCRIPTS/mavericks_mode.sh")" = mavericks ] || arm="--arch arm64"
 # shellcheck disable=SC2086
 exec sh "$SHIPYARD_SCRIPTS/build_updater.sh" --product gh --display-name "Mavericks GitHub CLI" \
   --confirm-title "GitHub CLI for Mavericks updated" \

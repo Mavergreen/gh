@@ -11,6 +11,10 @@ Everything baked into what GitHub CLI for Mavericks ships, and how a change to i
 | Sparkle, in the updater | shipyard's `fetch_sparkle_framework.sh`, pinned by hash there | ❌ untrackable here: shipyard owns that pin | follows shipyard |
 | go-licenses (generates the notices `gh licenses` prints) | upstream's `script/licenses` | ❌ untrackable here: upstream owns that pin | follows `UPSTREAM_VERSION` |
 
+## Versioning
+
+- port
+
 ## Declared state
 
 - upstream: UPSTREAM_VERSION
