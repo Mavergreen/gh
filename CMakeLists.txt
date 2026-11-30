@@ -12,7 +12,6 @@ find_package(MavericksShipyard REQUIRED)
 include(Mavericks)
 include(MavericksMode)
 mavericks_build_mode(MAVERICKS_MODE)
-mavericks_require_expected_mode("${MAVERICKS_MODE}")
 message(STATUS "GitHub CLI for Mavericks ${GH_VERSION}: build mode ${MAVERICKS_MODE}")
 
 # The Go line (1.27.2-mavericks.1 -> 127) comes from the toolchain pin, so moving to the next line is
@@ -22,7 +21,7 @@ if(NOT _gopin MATCHES "^([0-9]+)\\.([0-9]+)\\.")
   message(FATAL_ERROR "components/golang/version: cannot read a Go line from '${_gopin}'")
 endif()
 set(GH_GO_LINE "${CMAKE_MATCH_1}${CMAKE_MATCH_2}")
-if(MAVERICKS_MODE STREQUAL "native")
+if(MAVERICKS_MODE STREQUAL "mavericks")
   set(GH_GO "/usr/local/mavergreen/go${GH_GO_LINE}/bin/go")
   set(_gopkg "native")
 else()
@@ -57,8 +56,8 @@ add_test(NAME compat_guard_gh
   COMMAND ${CMAKE_COMMAND} -E env "SHIPYARD_SCRIPTS=${MavericksShipyard_SCRIPTS}"
     sh "${CMAKE_SOURCE_DIR}/build/compat-guard.sh" "${GH_GOBIN}/gh")
 
-# A cross build's x86_64 gh runs on a 10.9 guest instead (release.yml's on-mavericks job).
-if(MAVERICKS_MODE STREQUAL "native")
+# A modern-host build's x86_64 gh runs on a 10.9 guest instead (release.yml's on-mavericks job).
+if(MAVERICKS_MODE STREQUAL "mavericks")
   add_test(NAME gh_runs COMMAND sh "${CMAKE_SOURCE_DIR}/tests/gh-runs-test.sh" "${GH_GOBIN}/gh")
   set_tests_properties(gh_runs PROPERTIES SKIP_RETURN_CODE 77)
 endif()
