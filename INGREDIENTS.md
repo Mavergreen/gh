@@ -21,6 +21,10 @@ Everything baked into what GitHub CLI for Mavericks ships, and how a change to i
 - golang: components/golang/version
 - clang22: components/clang22/version
 
+## Trust
+
+- trust: deviates: trust behaviour untested in this product; awaits the shipyard harness (shipyard QUEUE 219 part 3)
+
 ## Conformance deviations
 
 ## Decisions
